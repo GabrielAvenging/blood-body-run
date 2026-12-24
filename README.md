@@ -21,6 +21,7 @@ Game state, lanes, jumping and sliding, obstacle and pickup spawning, collisions
 The browser host is HTML, CSS, and JavaScript:
 
 - WebGL draws the third-person 3D view: vessel tunnels, zone dressing, low-poly obstacles, lighting, and fog.
+- If WebGL is unavailable, a Canvas 2D renderer draws a perspective tunnel and lanes so the run stays playable.
 - Keyboard, swipe, HUD, anatomy facts, and `localStorage` stay in the host.
 
 Blood 0.0.22 can compile this game logic to `wasm32-unknown-unknown`, but it does not currently provide a browser canvas, WebGL, DOM, touch, or `localStorage` API. Those pieces stay in the thin JS host. High score persistence is therefore in JavaScript, while the score itself is simulated in Blood.

@@ -109,7 +109,9 @@
   }
 
   async function boot() {
-    const renderer = new BodyRunRender.Renderer(canvas);
+    const renderer = BodyRunRender.create(canvas);
+    const note = document.getElementById("accel-note");
+    if (note) note.classList.toggle("hidden", renderer.mode !== "2d");
     const wasmUrl = new URL("game.wasm", window.location.href).href;
     const resp = await fetch(wasmUrl);
     if (!resp.ok) throw new Error("Could not load game.wasm");

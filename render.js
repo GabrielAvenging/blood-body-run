@@ -217,9 +217,18 @@
     return mesh(gl, verts, idx);
   }
 
-  function Renderer(canvas) {
-    const gl = canvas.getContext("webgl", { antialias: false, alpha: false, powerPreference: "low-power" });
-    if (!gl) throw new Error("WebGL is required");
+  function glOptions() {
+    return { antialias: false, alpha: false, failIfMajorPerformanceCaveat: false, powerPreference: "low-power" };
+  }
+
+  function getGL(canvas) {
+    const opts = glOptions();
+    return canvas.getContext("webgl2", opts)
+      || canvas.getContext("webgl", opts)
+      || canvas.getContext("experimental-webgl", opts);
+  }
+
+  function Renderer(canvas, gl) {
     const prog = makeProgram(gl);
     const loc = {
       pos: gl.getAttribLocation(prog, "aPos"),
@@ -439,8 +448,129 @@
       }
     }
 
-    return { draw, zones: ZONE };
+    return { draw, mode: "webgl", zones: ZONE };
   }
 
-  global.BodyRunRender = { Renderer, ZONE };
+  function rgb(c, a) {
+    const r = Math.round(c[0] * 255), g = Math.round(c[1] * 255), b = Math.round(c[2] * 255);
+    return a == null ? `rgb(${r},${g},${b})` : `rgba(${r},${g},${b},${a})`;
+  }
+
+  function Renderer2D(canvas) {
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("Canvas is unavailable");
+
+    function resize() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.25);
+      const w = Math.max(1, Math.floor(canvas.clientWidth * dpr));
+      const h = Math.max(1, Math.floor(canvas.clientHeight * dpr));
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w;
+        canvas.height = h;
+      }
+      return { w, h };
+    }
+
+    function project(laneX, y, z, w, h) {
+      const persp = 1 / (1 + Math.max(-1, z) * 0.075);
+      return {
+        x: w * 0.5 + laneX * persp * w * 0.16,
+        y: h * 0.30 + h * 0.58 * persp - y * persp * h * 0.08,
+        s: persp,
+      };
+    }
+
+    function draw(snap) {
+      const { w, h } = resize();
+      const zone = Math.max(0, Math.min(5, snap.zone | 0));
+      const zinfo = ZONE[zone];
+      const horizon = h * 0.30;
+      ctx.fillStyle = rgb(zinfo.fog);
+      ctx.fillRect(0, 0, w, h);
+
+      const wall = ctx.createLinearGradient(0, horizon, 0, h);
+      wall.addColorStop(0, rgb(zinfo.wall, 0.15));
+      wall.addColorStop(1, rgb(zinfo.wall, 0.95));
+      ctx.fillStyle = wall;
+      ctx.beginPath();
+      ctx.moveTo(w * 0.08, h);
+      ctx.lineTo(w * 0.46, horizon);
+      ctx.lineTo(w * 0.54, horizon);
+      ctx.lineTo(w * 0.92, h);
+      ctx.closePath();
+      ctx.fill();
+
+      const scroll = (snap.distance * 0.35) % 1;
+      for (let i = 18; i >= 0; i--) {
+        const z = i * 4.2 - scroll * 4.2;
+        const p = project(0, 0, z, w, h);
+        const rw = w * 0.42 * p.s;
+        const rh = h * 0.16 * p.s;
+        ctx.strokeStyle = rgb(zinfo.accent, 0.18 + 0.55 * p.s);
+        ctx.lineWidth = Math.max(1, 3 * p.s);
+        ctx.beginPath();
+        ctx.ellipse(w * 0.5, horizon + (h * 0.62) * p.s * 0.15, rw, rh, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      ctx.strokeStyle = "rgba(255, 220, 120, 0.9)";
+      ctx.lineWidth = Math.max(2, w * 0.004);
+      for (let lane = 0; lane < 4; lane++) {
+        const x0 = (lane - 1.5) * 1.7;
+        ctx.beginPath();
+        for (let z = 0; z <= 72; z += 4) {
+          const p = project(x0, -0.7, z, w, h);
+          if (z === 0) ctx.moveTo(p.x, h * 0.96);
+          else ctx.lineTo(p.x, p.y);
+        }
+        ctx.stroke();
+      }
+
+      const items = [];
+      for (const o of snap.obstacles) items.push({ kind: "obs", z: o.z, o });
+      for (const p of snap.pickups) items.push({ kind: "pick", z: p.z, p });
+      items.sort((a, b) => b.z - a.z);
+      for (const item of items) {
+        if (item.kind === "obs") {
+          const o = item.o;
+          const pt = project((o.lane - 1) * 1.7, o.y + 0.4, o.z, w, h);
+          const size = Math.max(6, 34 * pt.s);
+          ctx.fillStyle = o.kind === 2 ? "#ecece6" : o.kind === 3 ? "#8fd15a" : o.kind === 5 ? "#9ad7ff" : "#d8b15a";
+          ctx.beginPath();
+          if (o.kind === 1) ctx.rect(pt.x - size * 0.7, pt.y - size, size * 1.4, size * 1.3);
+          else ctx.ellipse(pt.x, pt.y, size * 0.7, size * 0.55, 0, 0, Math.PI * 2);
+          ctx.fill();
+        } else {
+          const p = item.p;
+          const pt = project((p.lane - 1) * 1.7, p.y, p.z, w, h);
+          const size = Math.max(4, 16 * pt.s);
+          ctx.fillStyle = p.kind === 0 ? "#8ed8ff" : "#f0c44a";
+          ctx.beginPath();
+          ctx.arc(pt.x, pt.y, size, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      const squash = snap.sliding ? 0.55 : 1;
+      const player = project(snap.laneX, 0.55 * squash + snap.jumpY, 0.2, w, h);
+      ctx.fillStyle = "#e23b3b";
+      ctx.beginPath();
+      ctx.ellipse(player.x, player.y, 28 * squash + 10, 16 * squash + 6, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "rgba(90, 8, 12, 0.55)";
+      ctx.beginPath();
+      ctx.ellipse(player.x, player.y, 12, 7 * squash, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    return { draw, mode: "2d", zones: ZONE };
+  }
+
+  function create(canvas) {
+    const gl = getGL(canvas);
+    if (gl) return Renderer(canvas, gl);
+    return Renderer2D(canvas);
+  }
+
+  global.BodyRunRender = { create, Renderer, Renderer2D, ZONE };
 })(window);

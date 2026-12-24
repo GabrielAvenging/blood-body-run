@@ -74,6 +74,18 @@ html, body {
 
 .hidden { display: none; }
 
+.accel-note {
+  position: absolute;
+  left: 18px;
+  bottom: 16px;
+  max-width: min(360px, calc(100% - 36px));
+  background: var(--panel);
+  border-radius: 10px;
+  padding: 8px 10px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
 .overlay {
   pointer-events: auto;
   position: absolute;
