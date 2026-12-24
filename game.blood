@@ -1,0 +1,409 @@
+namespace bodyrun
+
+const LANE_W: f32 = 1.7
+const SPAWN_Z: f32 = 78.0
+const HIT_Z: f32 = 1.15
+const GRAVITY: f32 = 26.0
+const JUMP_V: f32 = 10.4
+const SLIDE_TIME: f32 = 0.58
+const ZONE_LEN: f32 = 168.0
+const MAX_OBS: u64 = 40
+const MAX_PICK: u64 = 24
+const HEADER: u64 = 16
+const OBS_STRIDE: u64 = 6
+const PICK_STRIDE: u64 = 5
+
+@derive(Copy)
+pub struct Obstacle {
+    kind: u32
+    lane: u32
+    z: f32
+    y: f32
+    h: f32
+    phase: f32
+    alive: u32
+}
+
+@derive(Copy)
+pub struct Pickup {
+    kind: u32
+    lane: u32
+    z: f32
+    y: f32
+    alive: u32
+}
+
+pub struct Game {
+    phase: u32
+    score: u32
+    distance: f32
+    speed: f32
+    lane: u32
+    lane_x: f32
+    jump_y: f32
+    jump_vy: f32
+    sliding: u32
+    slide_t: f32
+    zone: u32
+    zone_flash: f32
+    spawn_cd: f32
+    time: f32
+    hit_flash: f32
+    score_acc: f32
+    prev_input: u32
+    rng: std.rand.Rng
+    obstacles: Vec<Obstacle>
+    pickups: Vec<Pickup>
+}
+
+priv fn lane_x_of(lane: u32) -> f32 {
+    (lane.to_f32() - 1.0) * LANE_W
+}
+
+priv fn zone_of(distance: f32) -> u32 {
+    let n = std.f32.floor(distance / ZONE_LEN).to_u32()
+    n % 6
+}
+
+priv fn fresh(seed: u64) -> Game {
+    Game {
+        phase: 0
+        score: 0
+        distance: 0.0
+        speed: 13.5
+        lane: 1
+        lane_x: 0.0
+        jump_y: 0.0
+        jump_vy: 0.0
+        sliding: 0
+        slide_t: 0.0
+        zone: 0
+        zone_flash: 3.2
+        spawn_cd: 0.55
+        time: 0.0
+        hit_flash: 0.0
+        score_acc: 0.0
+        prev_input: 0
+        rng: std.rand.seeded(seed)
+        obstacles: []
+        pickups: []
+    }
+}
+
+priv fn start_run(mut g: Game) {
+    g.phase = 1
+    g.score = 0
+    g.distance = 0.0
+    g.speed = 13.5
+    g.lane = 1
+    g.lane_x = 0.0
+    g.jump_y = 0.0
+    g.jump_vy = 0.0
+    g.sliding = 0
+    g.slide_t = 0.0
+    g.zone = 0
+    g.zone_flash = 3.2
+    g.spawn_cd = 0.7
+    g.time = 0.0
+    g.hit_flash = 0.0
+    g.score_acc = 0.0
+    g.obstacles.clear()
+    g.pickups.clear()
+}
+
+priv fn grounded(g: Game) -> bool {
+    g.jump_y <= 0.02 && g.jump_vy <= 0.0
+}
+
+priv fn apply_input(mut g: Game, input: u32) {
+    let pressed = input & ~g.prev_input
+    g.prev_input = input
+    if g.phase == 0 || g.phase == 2 {
+        if pressed & 16 != 0 || pressed & 4 != 0 { start_run(mut g) }
+        return
+    }
+    if pressed & 1 != 0 && g.lane > 0 { g.lane -= 1 }
+    if pressed & 2 != 0 && g.lane < 2 { g.lane += 1 }
+    if pressed & 4 != 0 && grounded(g) {
+        g.jump_vy = JUMP_V
+        g.sliding = 0
+        g.slide_t = 0.0
+    }
+    if pressed & 8 != 0 && grounded(g) {
+        g.sliding = 1
+        g.slide_t = SLIDE_TIME
+    }
+}
+
+priv fn kind_for_zone(zone: u32, roll: u64) -> u32 {
+    match zone {
+        0 => if roll % 2 == 0 { 1 } else { 0 }
+        1 => if roll % 3 == 0 { 2 } else { 0 }
+        2 => if roll % 2 == 0 { 2 } else { 3 }
+        3 => if roll % 2 == 0 { 5 } else { 3 }
+        4 => if roll % 2 == 0 { 4 } else { 0 }
+        _ => if roll % 3 == 0 { 4 } else { 2 }
+    }
+}
+
+priv fn height_for(kind: u32) -> f32 {
+    match kind {
+        0 => 0.85
+        1 => 2.4
+        2 => 1.7
+        3 => 1.15
+        4 => 0.7
+        _ => 1.9
+    }
+}
+
+priv fn y_for(kind: u32) -> f32 {
+    match kind {
+        3 => 0.95
+        5 => 1.35
+        _ => 0.0
+    }
+}
+
+priv fn spawn_wave(mut g: Game) {
+    if g.obstacles.len() >= MAX_OBS { return }
+    let roll = g.rng.next()
+    let lane = (roll % 3).to_u32()
+    let kind = kind_for_zone(g.zone, roll / 3)
+    g.obstacles.push(Obstacle {
+        kind
+        lane
+        z: SPAWN_Z
+        y: y_for(kind)
+        h: height_for(kind)
+        phase: g.rng.unit_f32() * 6.28
+        alive: 1
+    })
+    if g.rng.below(100) < 38 && g.pickups.len() < MAX_PICK {
+        let plane0 = (g.rng.next() % 3).to_u32()
+        let plane = if plane0 == lane { (plane0 + 1) % 3 } else { plane0 }
+        let kind_p = if g.rng.below(2) == 0 { 0 } else { 1 }
+        g.pickups.push(Pickup {
+            kind: kind_p
+            lane: plane
+            z: SPAWN_Z + 6.0
+            y: 0.95
+            alive: 1
+        })
+    }
+    if g.speed > 18.0 && g.rng.below(100) < 28 && g.obstacles.len() < MAX_OBS {
+        let other0 = (lane + 1 + (g.rng.next() % 2).to_u32()) % 3
+        let other = if other0 == lane { (lane + 1) % 3 } else { other0 }
+        let kind2 = kind_for_zone(g.zone, g.rng.next())
+        g.obstacles.push(Obstacle {
+            kind: kind2
+            lane: other
+            z: SPAWN_Z + 3.5
+            y: y_for(kind2)
+            h: height_for(kind2)
+            phase: g.rng.unit_f32() * 6.28
+            alive: 1
+        })
+    }
+}
+
+priv fn valve_open(o: Obstacle, time: f32) -> bool {
+    std.f32.sin(time * 2.4 + o.phase) > 0.05
+}
+
+priv fn player_clears(g: Game, o: Obstacle) -> bool {
+    if o.kind == 1 { return valve_open(o, g.time) }
+    if o.kind == 0 || o.kind == 4 { return g.jump_y > 0.62 }
+    if o.kind == 3 || o.kind == 5 { return g.sliding == 1 || g.jump_y > 1.55 }
+    g.jump_y > 1.85
+}
+
+priv fn collide(mut g: Game) {
+    for i in 0..g.obstacles.len() {
+        let o = g.obstacles[i]
+        if o.alive == 0 { continue }
+        if o.lane != g.lane { continue }
+        if std.f32.abs(o.z) > HIT_Z { continue }
+        if player_clears(g, o) { continue }
+        g.phase = 2
+        g.hit_flash = 1.0
+        return
+    }
+    for i in 0..g.pickups.len() {
+        let p = g.pickups[i]
+        if p.alive == 0 { continue }
+        if p.lane != g.lane { continue }
+        if std.f32.abs(p.z) > 1.05 { continue }
+        if std.f32.abs((g.jump_y + 0.7) - p.y) > 1.15 { continue }
+        g.pickups[i] = Pickup { alive: 0, ..p }
+        if p.kind == 0 { g.score += 25 } else { g.score += 40 }
+    }
+}
+
+priv fn step_play(mut g: Game, dt: f32) {
+    g.time += dt
+    g.speed = std.f32.min(28.0, 13.5 + g.distance * 0.018)
+    g.distance += g.speed * dt
+    g.score_acc += g.speed * dt * 2.0
+    let gained = std.f32.floor(g.score_acc).to_u32()
+    if gained > 0 {
+        g.score += gained
+        g.score_acc -= gained.to_f32()
+    }
+    let target = lane_x_of(g.lane)
+    g.lane_x = std.f32.lerp(g.lane_x, target, std.f32.min(1.0, dt * 14.0))
+    if g.jump_vy != 0.0 || g.jump_y > 0.0 {
+        g.jump_vy -= GRAVITY * dt
+        g.jump_y += g.jump_vy * dt
+        if g.jump_y <= 0.0 {
+            g.jump_y = 0.0
+            g.jump_vy = 0.0
+        }
+    }
+    if g.sliding == 1 {
+        g.slide_t -= dt
+        if g.slide_t <= 0.0 {
+            g.sliding = 0
+            g.slide_t = 0.0
+        }
+    }
+    let next_zone = zone_of(g.distance)
+    if next_zone != g.zone {
+        g.zone = next_zone
+        g.zone_flash = 3.4
+    }
+    if g.zone_flash > 0.0 { g.zone_flash = std.f32.max(0.0, g.zone_flash - dt) }
+    g.spawn_cd -= dt
+    if g.spawn_cd <= 0.0 {
+        spawn_wave(mut g)
+        let gap = std.f32.max(0.42, 1.18 - g.speed * 0.022)
+        g.spawn_cd = gap
+    }
+    for i in 0..g.obstacles.len() {
+        let o = g.obstacles[i]
+        if o.alive == 0 { continue }
+        let z = o.z - g.speed * dt
+        if z < -8.0 {
+            g.obstacles[i] = Obstacle { alive: 0, z, ..o }
+        } else {
+            g.obstacles[i] = Obstacle { z, ..o }
+        }
+    }
+    for i in 0..g.pickups.len() {
+        let p = g.pickups[i]
+        if p.alive == 0 { continue }
+        let z = p.z - g.speed * dt
+        if z < -8.0 {
+            g.pickups[i] = Pickup { alive: 0, z, ..p }
+        } else {
+            g.pickups[i] = Pickup { z, ..p }
+        }
+    }
+    collide(mut g)
+    g.obstacles.retain { o => o.alive != 0 }
+    g.pickups.retain { p => p.alive != 0 }
+}
+
+pub fn tick_game(mut g: Game, dt_ms: u32, input: u32) {
+    let dt = std.f32.min(0.05, dt_ms.to_f32() / 1000.0)
+    if g.hit_flash > 0.0 { g.hit_flash = std.f32.max(0.0, g.hit_flash - dt) }
+    apply_input(mut g, input)
+    if g.phase == 1 { step_play(mut g, dt) }
+    if g.phase == 0 {
+        g.time += dt
+        g.lane_x = std.f32.sin(g.time * 0.7) * 0.15
+    }
+}
+
+pub fn write_snapshot(g: Game, mut out: [f32]) -> u32 {
+    let need = HEADER + MAX_OBS * OBS_STRIDE + MAX_PICK * PICK_STRIDE
+    if out.len() < need { return 0 }
+    out[0] = g.phase.to_f32()
+    out[1] = g.score.to_f32()
+    out[2] = g.distance
+    out[3] = g.speed
+    out[4] = g.lane.to_f32()
+    out[5] = g.lane_x
+    out[6] = g.jump_y
+    out[7] = g.sliding.to_f32()
+    out[8] = g.zone.to_f32()
+    out[9] = g.zone_flash
+    out[10] = g.time
+    out[11] = g.obstacles.len().to_f32()
+    out[12] = g.pickups.len().to_f32()
+    out[13] = g.hit_flash
+    out[14] = g.jump_vy
+    out[15] = g.slide_t
+    for i in 0..MAX_OBS {
+        let base = HEADER + i * OBS_STRIDE
+        if i < g.obstacles.len() {
+            let o = g.obstacles[i]
+            out[base] = o.kind.to_f32()
+            out[base + 1] = o.lane.to_f32()
+            out[base + 2] = o.z
+            out[base + 3] = o.y
+            out[base + 4] = o.h
+            out[base + 5] = o.phase
+        } else {
+            out[base] = 0.0
+            out[base + 1] = 0.0
+            out[base + 2] = 0.0
+            out[base + 3] = 0.0
+            out[base + 4] = 0.0
+            out[base + 5] = 0.0
+        }
+    }
+    let pick0 = HEADER + MAX_OBS * OBS_STRIDE
+    for i in 0..MAX_PICK {
+        let base = pick0 + i * PICK_STRIDE
+        if i < g.pickups.len() {
+            let p = g.pickups[i]
+            out[base] = p.kind.to_f32()
+            out[base + 1] = p.lane.to_f32()
+            out[base + 2] = p.z
+            out[base + 3] = p.y
+            out[base + 4] = p.alive.to_f32()
+        } else {
+            out[base] = 0.0
+            out[base + 1] = 0.0
+            out[base + 2] = 0.0
+            out[base + 3] = 0.0
+            out[base + 4] = 0.0
+        }
+    }
+    need.to_u32()
+}
+
+@export("game_boot")
+pub fn game_boot(seed: u32) -> u64 {
+    std.hot.box_new<Game>(fresh(seed.to_u64()))
+}
+
+@export("game_reset")
+pub fn game_reset(handle: u64, seed: u32) -> u32 {
+    let .Some(_) = std.hot.try_box_take<Game>(handle) else { return 0 }
+    std.hot.box_put<Game>(handle, fresh(seed.to_u64()))
+    1
+}
+
+@export("game_tick")
+pub fn game_tick(handle: u64, dt_ms: u32, input: u32) -> u32 {
+    let .Some(g) = std.hot.try_box_take<Game>(handle) else { return 0 }
+    defer { std.hot.box_put<Game>(handle, move g) }
+    tick_game(mut g, dt_ms, input)
+    g.phase
+}
+
+@export("game_snapshot")
+pub fn game_snapshot(handle: u64, mut out: [f32]) -> u32 {
+    let .Some(g) = std.hot.try_box_take<Game>(handle) else { return 0 }
+    defer { std.hot.box_put<Game>(handle, move g) }
+    write_snapshot(g, mut out)
+}
+
+@export("game_drop")
+pub fn game_drop(handle: u64) -> u32 {
+    if std.hot.try_box_drop<Game>(handle) { 1 } else { 0 }
+}
+
+pub fn main() -> u8 { 0 }

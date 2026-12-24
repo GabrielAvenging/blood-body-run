@@ -1,0 +1,6 @@
+Package {
+    name: "bodyrun"
+    version: "0.1.0"
+    caps: []
+    ffi: Ffi { symbols: ["game_boot", "game_reset", "game_tick", "game_snapshot", "game_drop"] }
+}

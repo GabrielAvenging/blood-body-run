@@ -1,0 +1,4 @@
+.blood/
+dist/
+*.wasm
+install.sh
