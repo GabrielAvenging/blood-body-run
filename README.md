@@ -13,6 +13,8 @@ Play: [https://gabrielavenging.github.io/blood-body-run/](https://gabrielavengin
 - Collect oxygen bubbles and nutrients. Speed rises with distance.
 - Score and best score are stored in the browser with `localStorage`.
 - Each zone shows a short anatomy fact when you enter it.
+- Grab shield, boost, magnet, and 2x power-ups. Chain pickups and near-misses for a combo.
+- An original funk groove plays from the first tap or key. Mute is saved in the browser.
 
 ## What is written in Blood
 

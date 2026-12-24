@@ -9,19 +9,23 @@ const SLIDE_TIME: f32 = 0.58
 const ZONE_LEN: f32 = 168.0
 const MAX_OBS: u64 = 40
 const MAX_PICK: u64 = 24
-const HEADER: u64 = 16
-const OBS_STRIDE: u64 = 6
+const HEADER: u64 = 32
+const OBS_STRIDE: u64 = 7
 const PICK_STRIDE: u64 = 5
+const GENTLE: f32 = 20.0
 
 @derive(Copy)
 pub struct Obstacle {
     kind: u32
     lane: u32
+    lane_f: f32
     z: f32
     y: f32
     h: f32
     phase: f32
+    drift_t: f32
     alive: u32
+    passed: u32
 }
 
 @derive(Copy)
@@ -48,9 +52,21 @@ pub struct Game {
     zone_flash: f32
     spawn_cd: f32
     time: f32
+    run_t: f32
     hit_flash: f32
     score_acc: f32
     prev_input: u32
+    shield: u32
+    boost_t: f32
+    magnet_t: f32
+    double_t: f32
+    invuln_t: f32
+    combo: u32
+    combo_t: f32
+    mult: u32
+    events: u32
+    close_t: f32
+    shake: f32
     rng: std.rand.Rng
     obstacles: Vec<Obstacle>
     pickups: Vec<Pickup>
@@ -70,7 +86,7 @@ priv fn fresh(seed: u64) -> Game {
         phase: 0
         score: 0
         distance: 0.0
-        speed: 13.5
+        speed: 11.2
         lane: 1
         lane_x: 0.0
         jump_y: 0.0
@@ -79,11 +95,23 @@ priv fn fresh(seed: u64) -> Game {
         slide_t: 0.0
         zone: 0
         zone_flash: 3.2
-        spawn_cd: 0.55
+        spawn_cd: 0.8
         time: 0.0
+        run_t: 0.0
         hit_flash: 0.0
         score_acc: 0.0
         prev_input: 0
+        shield: 0
+        boost_t: 0.0
+        magnet_t: 0.0
+        double_t: 0.0
+        invuln_t: 0.0
+        combo: 0
+        combo_t: 0.0
+        mult: 1
+        events: 0
+        close_t: 0.0
+        shake: 0.0
         rng: std.rand.seeded(seed)
         obstacles: []
         pickups: []
@@ -94,7 +122,7 @@ priv fn start_run(mut g: Game) {
     g.phase = 1
     g.score = 0
     g.distance = 0.0
-    g.speed = 13.5
+    g.speed = 11.2
     g.lane = 1
     g.lane_x = 0.0
     g.jump_y = 0.0
@@ -103,16 +131,41 @@ priv fn start_run(mut g: Game) {
     g.slide_t = 0.0
     g.zone = 0
     g.zone_flash = 3.2
-    g.spawn_cd = 0.7
+    g.spawn_cd = 1.1
     g.time = 0.0
+    g.run_t = 0.0
     g.hit_flash = 0.0
     g.score_acc = 0.0
+    g.shield = 0
+    g.boost_t = 0.0
+    g.magnet_t = 0.0
+    g.double_t = 0.0
+    g.invuln_t = 0.0
+    g.combo = 0
+    g.combo_t = 0.0
+    g.mult = 1
+    g.events = 0
+    g.close_t = 0.0
+    g.shake = 0.0
     g.obstacles.clear()
     g.pickups.clear()
 }
 
 priv fn grounded(g: Game) -> bool {
     g.jump_y <= 0.02 && g.jump_vy <= 0.0
+}
+
+priv fn bump_combo(mut g: Game) {
+    g.combo += 1
+    g.combo_t = 2.4
+    let next = 1 + g.combo / 4
+    g.mult = if next > 5 { 5 } else { next }
+    g.events = g.events | 16
+}
+
+priv fn add_score(mut g: Game, base: u32) {
+    let scaled = base * g.mult
+    if g.double_t > 0.0 { g.score += scaled * 2 } else { g.score += scaled }
 }
 
 priv fn apply_input(mut g: Game, input: u32) {
@@ -122,12 +175,19 @@ priv fn apply_input(mut g: Game, input: u32) {
         if pressed & 16 != 0 || pressed & 4 != 0 { start_run(mut g) }
         return
     }
-    if pressed & 1 != 0 && g.lane > 0 { g.lane -= 1 }
-    if pressed & 2 != 0 && g.lane < 2 { g.lane += 1 }
+    if pressed & 1 != 0 && g.lane > 0 {
+        g.lane -= 1
+        g.events = g.events | 2
+    }
+    if pressed & 2 != 0 && g.lane < 2 {
+        g.lane += 1
+        g.events = g.events | 2
+    }
     if pressed & 4 != 0 && grounded(g) {
         g.jump_vy = JUMP_V
         g.sliding = 0
         g.slide_t = 0.0
+        g.events = g.events | 4
     }
     if pressed & 8 != 0 && grounded(g) {
         g.sliding = 1
@@ -139,9 +199,9 @@ priv fn kind_for_zone(zone: u32, roll: u64) -> u32 {
     match zone {
         0 => if roll % 2 == 0 { 1 } else { 0 }
         1 => if roll % 3 == 0 { 2 } else { 0 }
-        2 => if roll % 2 == 0 { 2 } else { 3 }
+        2 => if roll % 2 == 0 { 6 } else { 3 }
         3 => if roll % 2 == 0 { 5 } else { 3 }
-        4 => if roll % 2 == 0 { 4 } else { 0 }
+        4 => if roll % 2 == 0 { 4 } else { 6 }
         _ => if roll % 3 == 0 { 4 } else { 2 }
     }
 }
@@ -153,6 +213,7 @@ priv fn height_for(kind: u32) -> f32 {
         2 => 1.7
         3 => 1.15
         4 => 0.7
+        6 => 1.25
         _ => 1.9
     }
 }
@@ -161,8 +222,13 @@ priv fn y_for(kind: u32) -> f32 {
     match kind {
         3 => 0.95
         5 => 1.35
+        6 => 0.7
         _ => 0.0
     }
+}
+
+priv fn drifting(kind: u32) -> bool {
+    kind == 3 || kind == 6
 }
 
 priv fn spawn_wave(mut g: Game) {
@@ -173,16 +239,20 @@ priv fn spawn_wave(mut g: Game) {
     g.obstacles.push(Obstacle {
         kind
         lane
+        lane_f: lane.to_f32()
         z: SPAWN_Z
         y: y_for(kind)
         h: height_for(kind)
         phase: g.rng.unit_f32() * 6.28
+        drift_t: 0.8 + g.rng.unit_f32()
         alive: 1
+        passed: 0
     })
-    if g.rng.below(100) < 38 && g.pickups.len() < MAX_PICK {
+    if g.rng.below(100) < 46 && g.pickups.len() < MAX_PICK {
         let plane0 = (g.rng.next() % 3).to_u32()
         let plane = if plane0 == lane { (plane0 + 1) % 3 } else { plane0 }
-        let kind_p = if g.rng.below(2) == 0 { 0 } else { 1 }
+        let roll_p = g.rng.below(100)
+        let kind_p = if roll_p < 34 { 0 } else if roll_p < 62 { 1 } else if roll_p < 74 { 2 } else if roll_p < 84 { 3 } else if roll_p < 93 { 4 } else { 5 }
         g.pickups.push(Pickup {
             kind: kind_p
             lane: plane
@@ -191,18 +261,21 @@ priv fn spawn_wave(mut g: Game) {
             alive: 1
         })
     }
-    if g.speed > 18.0 && g.rng.below(100) < 28 && g.obstacles.len() < MAX_OBS {
+    if g.run_t > GENTLE && g.speed > 16.0 && g.rng.below(100) < 28 && g.obstacles.len() < MAX_OBS {
         let other0 = (lane + 1 + (g.rng.next() % 2).to_u32()) % 3
         let other = if other0 == lane { (lane + 1) % 3 } else { other0 }
         let kind2 = kind_for_zone(g.zone, g.rng.next())
         g.obstacles.push(Obstacle {
             kind: kind2
             lane: other
+            lane_f: other.to_f32()
             z: SPAWN_Z + 3.5
             y: y_for(kind2)
             h: height_for(kind2)
             phase: g.rng.unit_f32() * 6.28
+            drift_t: 0.7 + g.rng.unit_f32()
             alive: 1
+            passed: 0
         })
     }
 }
@@ -214,37 +287,120 @@ priv fn valve_open(o: Obstacle, time: f32) -> bool {
 priv fn player_clears(g: Game, o: Obstacle) -> bool {
     if o.kind == 1 { return valve_open(o, g.time) }
     if o.kind == 0 || o.kind == 4 { return g.jump_y > 0.62 }
-    if o.kind == 3 || o.kind == 5 { return g.sliding == 1 || g.jump_y > 1.55 }
+    if o.kind == 3 || o.kind == 5 || o.kind == 6 { return g.sliding == 1 || g.jump_y > 1.55 }
     g.jump_y > 1.85
+}
+
+priv fn hit_player(mut g: Game) {
+    if g.invuln_t > 0.0 || g.boost_t > 0.0 { return }
+    if g.shield == 1 {
+        g.shield = 0
+        g.invuln_t = 0.9
+        g.shake = 0.7
+        g.hit_flash = 0.45
+        g.events = g.events | 256
+        return
+    }
+    g.phase = 2
+    g.hit_flash = 1.0
+    g.shake = 1.0
+    g.events = g.events | 8
+}
+
+priv fn take_pickup(mut g: Game, p: Pickup) {
+    g.events = g.events | 1
+    bump_combo(mut g)
+    if p.kind == 0 { add_score(mut g, 25) }
+    else if p.kind == 1 { add_score(mut g, 40) }
+    else if p.kind == 2 {
+        g.shield = 1
+        g.events = g.events | 64
+        add_score(mut g, 15)
+    } else if p.kind == 3 {
+        g.boost_t = 3.6
+        g.invuln_t = 3.6
+        g.events = g.events | 64
+        add_score(mut g, 20)
+    } else if p.kind == 4 {
+        g.magnet_t = 6.0
+        g.events = g.events | 64
+        add_score(mut g, 15)
+    } else {
+        g.double_t = 8.0
+        g.events = g.events | 64
+        add_score(mut g, 15)
+    }
 }
 
 priv fn collide(mut g: Game) {
     for i in 0..g.obstacles.len() {
         let o = g.obstacles[i]
         if o.alive == 0 { continue }
-        if o.lane != g.lane { continue }
-        if std.f32.abs(o.z) > HIT_Z { continue }
-        if player_clears(g, o) { continue }
-        g.phase = 2
-        g.hit_flash = 1.0
-        return
+        let same = std.f32.abs(o.lane_f - g.lane.to_f32()) < 0.45
+        if same && std.f32.abs(o.z) <= HIT_Z && !player_clears(g, o) {
+            hit_player(mut g)
+            if g.phase == 2 { return }
+        }
+        if o.passed == 0 && o.z < -0.2 {
+            g.obstacles[i] = Obstacle { passed: 1, ..o }
+            let near = std.f32.abs(o.lane_f - g.lane.to_f32()) < 1.15
+            if near {
+                bump_combo(mut g)
+                if same {
+                    g.close_t = 1.1
+                    g.events = g.events | 32
+                }
+            }
+        }
     }
     for i in 0..g.pickups.len() {
         let p = g.pickups[i]
         if p.alive == 0 { continue }
-        if p.lane != g.lane { continue }
-        if std.f32.abs(p.z) > 1.05 { continue }
-        if std.f32.abs((g.jump_y + 0.7) - p.y) > 1.15 { continue }
-        g.pickups[i] = Pickup { alive: 0, ..p }
-        if p.kind == 0 { g.score += 25 } else { g.score += 40 }
+        if g.magnet_t > 0.0 && p.z < 16.0 && p.z > -1.0 {
+            let target = g.lane.to_f32()
+            let lane_f = p.lane.to_f32()
+            if lane_f + 0.1 < target && p.lane < 2 {
+                g.pickups[i] = Pickup { lane: p.lane + 1, ..p }
+            } else if lane_f > target + 0.1 && p.lane > 0 {
+                g.pickups[i] = Pickup { lane: p.lane - 1, ..p }
+            }
+        }
+        let cur = g.pickups[i]
+        if cur.lane != g.lane { continue }
+        if std.f32.abs(cur.z) > 1.05 { continue }
+        if std.f32.abs((g.jump_y + 0.7) - cur.y) > 1.15 { continue }
+        g.pickups[i] = Pickup { alive: 0, ..cur }
+        take_pickup(mut g, cur)
     }
 }
 
 priv fn step_play(mut g: Game, dt: f32) {
     g.time += dt
-    g.speed = std.f32.min(28.0, 13.5 + g.distance * 0.018)
+    g.run_t += dt
+    if g.boost_t > 0.0 { g.boost_t = std.f32.max(0.0, g.boost_t - dt) }
+    if g.magnet_t > 0.0 { g.magnet_t = std.f32.max(0.0, g.magnet_t - dt) }
+    if g.double_t > 0.0 { g.double_t = std.f32.max(0.0, g.double_t - dt) }
+    if g.invuln_t > 0.0 { g.invuln_t = std.f32.max(0.0, g.invuln_t - dt) }
+    if g.close_t > 0.0 { g.close_t = std.f32.max(0.0, g.close_t - dt) }
+    if g.shake > 0.0 { g.shake = std.f32.max(0.0, g.shake - dt * 1.8) }
+    if g.combo_t > 0.0 {
+        g.combo_t -= dt
+        if g.combo_t <= 0.0 {
+            g.combo = 0
+            g.mult = 1
+            g.combo_t = 0.0
+        }
+    }
+    if g.run_t < GENTLE {
+        g.speed = 11.2
+    } else {
+        let ramp = 11.2 + (g.run_t - GENTLE) * 0.22 + g.distance * 0.008
+        g.speed = std.f32.min(28.0, ramp)
+    }
+    if g.boost_t > 0.0 { g.speed = g.speed * 1.38 }
     g.distance += g.speed * dt
-    g.score_acc += g.speed * dt * 2.0
+    let rate = if g.double_t > 0.0 { 4.0 } else { 2.0 }
+    g.score_acc += g.speed * dt * rate * g.mult.to_f32()
     let gained = std.f32.floor(g.score_acc).to_u32()
     if gained > 0 {
         g.score += gained
@@ -271,23 +427,34 @@ priv fn step_play(mut g: Game, dt: f32) {
     if next_zone != g.zone {
         g.zone = next_zone
         g.zone_flash = 3.4
+        g.events = g.events | 128
     }
     if g.zone_flash > 0.0 { g.zone_flash = std.f32.max(0.0, g.zone_flash - dt) }
     g.spawn_cd -= dt
     if g.spawn_cd <= 0.0 {
         spawn_wave(mut g)
-        let gap = std.f32.max(0.42, 1.18 - g.speed * 0.022)
+        let gap = if g.run_t < GENTLE { 1.45 } else { std.f32.max(0.42, 1.18 - g.speed * 0.022) }
         g.spawn_cd = gap
     }
     for i in 0..g.obstacles.len() {
         let o = g.obstacles[i]
         if o.alive == 0 { continue }
         let z = o.z - g.speed * dt
-        if z < -8.0 {
-            g.obstacles[i] = Obstacle { alive: 0, z, ..o }
+        let drift_t = o.drift_t - dt
+        let lane = o.lane
+        let lane_f = o.lane_f
+        if drifting(o.kind) && drift_t <= 0.0 {
+            let dir: u32 = if g.rng.below(2) == 0 { 1 } else { 0 }
+            let next = if dir == 1 {
+                if lane < 2 { lane + 1 } else { lane - 1 }
+            } else if lane > 0 { lane - 1 } else { lane + 1 }
+            g.obstacles[i] = Obstacle { lane: next, drift_t: 1.15, z, ..o }
         } else {
-            g.obstacles[i] = Obstacle { z, ..o }
+            let goal = lane.to_f32()
+            let moved = std.f32.lerp(lane_f, goal, std.f32.min(1.0, dt * 6.0))
+            g.obstacles[i] = Obstacle { lane_f: moved, drift_t, z, ..o }
         }
+        if z < -8.0 { g.obstacles[i] = Obstacle { alive: 0, z, ..g.obstacles[i] } }
     }
     for i in 0..g.pickups.len() {
         let p = g.pickups[i]
@@ -306,6 +473,7 @@ priv fn step_play(mut g: Game, dt: f32) {
 
 pub fn tick_game(mut g: Game, dt_ms: u32, input: u32) {
     let dt = std.f32.min(0.05, dt_ms.to_f32() / 1000.0)
+    g.events = 0
     if g.hit_flash > 0.0 { g.hit_flash = std.f32.max(0.0, g.hit_flash - dt) }
     apply_input(mut g, input)
     if g.phase == 1 { step_play(mut g, dt) }
@@ -334,16 +502,33 @@ pub fn write_snapshot(g: Game, mut out: [f32]) -> u32 {
     out[13] = g.hit_flash
     out[14] = g.jump_vy
     out[15] = g.slide_t
+    out[16] = g.combo.to_f32()
+    out[17] = g.mult.to_f32()
+    out[18] = g.shield.to_f32()
+    out[19] = g.boost_t
+    out[20] = g.magnet_t
+    out[21] = g.double_t
+    out[22] = g.events.to_f32()
+    out[23] = g.close_t
+    out[24] = g.shake
+    out[25] = g.invuln_t
+    out[26] = g.run_t
+    out[27] = 0.0
+    out[28] = 0.0
+    out[29] = 0.0
+    out[30] = 0.0
+    out[31] = 0.0
     for i in 0..MAX_OBS {
         let base = HEADER + i * OBS_STRIDE
         if i < g.obstacles.len() {
             let o = g.obstacles[i]
             out[base] = o.kind.to_f32()
-            out[base + 1] = o.lane.to_f32()
+            out[base + 1] = o.lane_f
             out[base + 2] = o.z
             out[base + 3] = o.y
             out[base + 4] = o.h
             out[base + 5] = o.phase
+            out[base + 6] = o.lane.to_f32()
         } else {
             out[base] = 0.0
             out[base + 1] = 0.0
@@ -351,6 +536,7 @@ pub fn write_snapshot(g: Game, mut out: [f32]) -> u32 {
             out[base + 3] = 0.0
             out[base + 4] = 0.0
             out[base + 5] = 0.0
+            out[base + 6] = 0.0
         }
     }
     let pick0 = HEADER + MAX_OBS * OBS_STRIDE

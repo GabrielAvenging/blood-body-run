@@ -51,13 +51,21 @@ test "holding a direction does not skip lanes" {
     assert g.lane == 0
 }
 
-test "speed ramps with distance" {
+test "the opening stretch stays gentle" {
     let g = fresh(7)
     tick_game(mut g, 16, 16)
     let start = g.speed
     for _ in 0..180 { tick_game(mut g, 16, 0) }
-    assert g.speed > start
+    assert g.speed == start
     assert g.distance > 10.0
+}
+
+test "speed ramps after the gentle opening" {
+    let g = fresh(17)
+    tick_game(mut g, 16, 16)
+    g.run_t = 21.0
+    tick_game(mut g, 50, 0)
+    assert g.speed > 11.2
 }
 
 test "zones advance along the journey" {
@@ -70,10 +78,10 @@ test "zones advance along the journey" {
 test "snapshot writes header and counts" {
     let g = fresh(8)
     tick_game(mut g, 16, 16)
-    let buf = Vec.with_capacity<f32>(376)
-    for _ in 0..376 { buf.push(0.0) }
+    let buf = Vec.with_capacity<f32>(432)
+    for _ in 0..432 { buf.push(0.0) }
     let n = write_snapshot(g, mut buf)
-    assert n == 376
+    assert n == 432
     assert buf[0] == 1.0
 }
 
@@ -83,11 +91,14 @@ test "a plaque on the same lane ends the run" {
     g.obstacles.push(Obstacle {
         kind: 0
         lane: 1
+        lane_f: 1.0
         z: 0.2
         y: 0.0
         h: 0.85
         phase: 0.0
+        drift_t: 1.0
         alive: 1
+        passed: 0
     })
     tick_game(mut g, 16, 0)
     assert g.phase == 2
@@ -101,11 +112,14 @@ test "jumping clears a plaque" {
     g.obstacles.push(Obstacle {
         kind: 0
         lane: 1
+        lane_f: 1.0
         z: 0.2
         y: 0.0
         h: 0.85
         phase: 0.0
+        drift_t: 1.0
         alive: 1
+        passed: 0
     })
     tick_game(mut g, 16, 0)
     assert g.phase == 1
@@ -119,3 +133,72 @@ test "oxygen pickup adds score" {
     tick_game(mut g, 16, 0)
     assert g.score >= before + 25
 }
+
+test "a shield absorbs one hit" {
+    let g = fresh(12)
+    tick_game(mut g, 16, 16)
+    g.shield = 1
+    g.obstacles.push(Obstacle {
+        kind: 0
+        lane: 1
+        lane_f: 1.0
+        z: 0.2
+        y: 0.0
+        h: 0.85
+        phase: 0.0
+        drift_t: 1.0
+        alive: 1
+        passed: 0
+    })
+    tick_game(mut g, 16, 0)
+    assert g.phase == 1
+    assert g.shield == 0
+}
+
+test "oxygen boost keeps the runner alive through a hit" {
+    let g = fresh(13)
+    tick_game(mut g, 16, 16)
+    g.boost_t = 2.0
+    g.obstacles.push(Obstacle {
+        kind: 0
+        lane: 1
+        lane_f: 1.0
+        z: 0.2
+        y: 0.0
+        h: 0.85
+        phase: 0.0
+        drift_t: 1.0
+        alive: 1
+        passed: 0
+    })
+    tick_game(mut g, 16, 0)
+    assert g.phase == 1
+}
+
+test "double score power-up is collected" {
+    let g = fresh(14)
+    tick_game(mut g, 16, 16)
+    g.pickups.push(Pickup { kind: 5, lane: 1, z: 0.1, y: 0.95, alive: 1 })
+    tick_game(mut g, 16, 0)
+    assert g.double_t > 1.0
+}
+
+test "a virus drifts toward another lane" {
+    let g = fresh(15)
+    tick_game(mut g, 16, 16)
+    g.obstacles.push(Obstacle {
+        kind: 3
+        lane: 1
+        lane_f: 1.0
+        z: 20.0
+        y: 0.95
+        h: 1.15
+        phase: 0.0
+        drift_t: 0.01
+        alive: 1
+        passed: 0
+    })
+    tick_game(mut g, 50, 0)
+    assert g.obstacles[0].lane != 1
+}
+

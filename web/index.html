@@ -8,27 +8,36 @@
 </head>
 <body>
   <canvas id="view"></canvas>
+  <canvas id="fx"></canvas>
   <div id="hud">
     <div class="top">
       <div>
         <div class="kicker">Blood Body Run</div>
         <div id="zone">Heart chambers</div>
+        <div id="combo" class="combo"></div>
+        <div id="powers" class="powers"></div>
       </div>
       <div class="scores">
         <div>Score <strong id="score">0</strong></div>
         <div>Best <strong id="best">0</strong></div>
+        <button id="mute" type="button">Mute</button>
       </div>
     </div>
+    <div id="banner" class="banner hidden"></div>
+    <div id="close-call" class="close-call hidden">CLOSE CALL!</div>
     <div id="fact" class="fact hidden"></div>
     <div id="accel-note" class="accel-note hidden">Hardware acceleration gives the full 3D view.</div>
     <div id="overlay" class="overlay">
       <h1>Blood Body Run</h1>
       <p>Ride a red blood cell through vessels, chambers, lungs, brain, and gut.</p>
+      <p id="over-score" class="over-line"></p>
+      <p id="over-best" class="over-line"></p>
       <p class="hint">Arrow keys or swipe to change lane, jump, and slide. Space starts.</p>
       <button id="start" type="button">Start run</button>
     </div>
   </div>
   <script src="render.js"></script>
+  <script src="audio.js"></script>
   <script src="game.js"></script>
 </body>
 </html>

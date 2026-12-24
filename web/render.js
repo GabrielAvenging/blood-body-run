@@ -247,6 +247,7 @@
     const sphereW = makeSphere(gl, 7, 9, [0.92, 0.93, 0.9]);
     const sphereO = makeSphere(gl, 7, 9, [0.55, 0.85, 1.0]);
     const sphereN = makeSphere(gl, 7, 9, [0.95, 0.78, 0.28]);
+    const sphereP = makeSphere(gl, 7, 9, [0.95, 0.45, 0.85]);
     const sphereV = makeSphere(gl, 7, 9, [0.55, 0.82, 0.32]);
     const box = makeBox(gl, [0.72, 0.55, 0.28]);
     const cyl = makeCylinder(gl, [0.86, 0.28, 0.28]);
@@ -444,7 +445,8 @@
           mul(translate(x, p.y + Math.sin(spin + p.z) * 0.12, p.z), rotY(spin)),
           scale(0.28, 0.28, 0.28),
         );
-        drawMesh(p.kind === 0 ? sphereO : sphereN, model, viewProj);
+        const mesh = p.kind === 0 ? sphereO : p.kind === 1 ? sphereN : sphereP;
+        drawMesh(mesh, model, viewProj);
       }
     }
 
@@ -535,7 +537,7 @@
           const o = item.o;
           const pt = project((o.lane - 1) * 1.7, o.y + 0.4, o.z, w, h);
           const size = Math.max(6, 34 * pt.s);
-          ctx.fillStyle = o.kind === 2 ? "#ecece6" : o.kind === 3 ? "#8fd15a" : o.kind === 5 ? "#9ad7ff" : "#d8b15a";
+          ctx.fillStyle = o.kind === 2 ? "#ecece6" : o.kind === 3 ? "#8fd15a" : o.kind === 6 ? "#d67ad6" : o.kind === 5 ? "#9ad7ff" : "#d8b15a";
           ctx.beginPath();
           if (o.kind === 1) ctx.rect(pt.x - size * 0.7, pt.y - size, size * 1.4, size * 1.3);
           else ctx.ellipse(pt.x, pt.y, size * 0.7, size * 0.55, 0, 0, Math.PI * 2);
@@ -544,7 +546,7 @@
           const p = item.p;
           const pt = project((p.lane - 1) * 1.7, p.y, p.z, w, h);
           const size = Math.max(4, 16 * pt.s);
-          ctx.fillStyle = p.kind === 0 ? "#8ed8ff" : "#f0c44a";
+          ctx.fillStyle = p.kind === 0 ? "#8ed8ff" : p.kind === 1 ? "#f0c44a" : "#f08ad8";
           ctx.beginPath();
           ctx.arc(pt.x, pt.y, size, 0, Math.PI * 2);
           ctx.fill();
