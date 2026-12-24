@@ -40,7 +40,7 @@ Then open `http://127.0.0.1:8080/`.
 
 `scripts/build.sh` runs `blood test`, `blood check`, builds `dist/game.wasm`, and copies the web host into `dist/`.
 
-GitHub Actions builds the same `dist/` folder and deploys it to GitHub Pages from `main`.
+GitHub Pages serves the committed game files from the root of `main`: `index.html`, the JS and CSS, `game.wasm`, and `.nojekyll`.
 
 ## Credits
 

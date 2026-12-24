@@ -110,11 +110,15 @@
 
   async function boot() {
     const renderer = new BodyRunRender.Renderer(canvas);
-    const wasm = await fetch("game.wasm").then((r) => {
-      if (!r.ok) throw new Error("Could not load game.wasm");
-      return r.arrayBuffer();
-    });
-    const { instance } = await WebAssembly.instantiate(wasm, {});
+    const wasmUrl = new URL("game.wasm", window.location.href).href;
+    const resp = await fetch(wasmUrl);
+    if (!resp.ok) throw new Error("Could not load game.wasm");
+    const bytes = await resp.arrayBuffer();
+    const magic = new Uint8Array(bytes, 0, 4);
+    if (magic[0] !== 0x00 || magic[1] !== 0x61 || magic[2] !== 0x73 || magic[3] !== 0x6d) {
+      throw new Error("game.wasm did not load as WebAssembly");
+    }
+    const { instance } = await WebAssembly.instantiate(bytes, {});
     const e = instance.exports;
     if (typeof e.__wasm_call_ctors === "function") e.__wasm_call_ctors();
     const handle = e.game_boot(Date.now() >>> 0);
